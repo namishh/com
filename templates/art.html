@@ -30,24 +30,23 @@
             cursor: zoom-in;
             break-inside: avoid;
             background: transparent;
-        }
-
-        .art-item img {
-            width: 100%;
-            height: auto;
+            content-visibility: auto;
+            contain-intrinsic-size: auto 300px;
             transition: transform 180ms ease;
         }
 
-        .art-item:nth-child(odd):hover img {
+        .art-item img {
+            display: block;
+            width: 100%;
+            height: auto;
+        }
+
+        .art-item:nth-child(odd):hover {
             transform: scale(1.02) rotate(-1.5deg);
         }
 
-        .art-item:nth-child(even):hover img {
+        .art-item:nth-child(even):hover {
             transform: scale(1.02) rotate(1.5deg);
-        }
-
-        .art-item img.art-pixel {
-            image-rendering: pixelated;
         }
 
         .art-lightbox {
@@ -237,6 +236,7 @@
 </div>
 
 <div class="art-masonry" id="art-masonry"></div>
+<div id="art-sentinel" aria-hidden="true"></div>
 
 <dialog class="art-lightbox" id="art-lightbox" aria-label="Expanded artwork">
     <button class="art-lightbox-close" type="button">close</button>
@@ -260,6 +260,7 @@
     const artworks = {{ artworks | json_encode | safe }};
 
     const container = document.getElementById("art-masonry");
+    const sentinel = document.getElementById("art-sentinel");
     const orderSelect = document.getElementById("art-order");
     const bestFilter = document.getElementById("art-best-filter");
     let bestOnly = false;
@@ -274,6 +275,8 @@
     let currentIndex = -1;
     let currentCols = 0;
     let currentList = artworks;
+    let columns = [];
+    let renderedCount = 0;
 
     function getColCount() {
         if (window.matchMedia("(min-width: 1280px)").matches) return 3;
@@ -300,6 +303,33 @@
         });
     }
 
+    function appendNextBatch() {
+        const end = Math.min(renderedCount + currentCols * 4, currentList.length);
+        while (renderedCount < end) {
+            const index = renderedCount++;
+            const art = currentList[index];
+            const button = document.createElement("button");
+            button.className = "art-item";
+            button.type = "button";
+            button.style.aspectRatio = `${art.width} / ${art.height}`;
+            button.setAttribute("aria-label", `Open ${art.alt}`);
+
+            const img = document.createElement("img");
+            img.alt = art.alt;
+            img.width = art.width;
+            img.height = art.height;
+            img.loading = index < currentCols * 2 ? "eager" : "lazy";
+            img.decoding = "async";
+            img.sizes = "(min-width: 1280px) 16vw, (min-width: 1024px) 24vw, (min-width: 768px) 34vw, (min-width: 640px) 50vw, calc(100vw - 2rem)";
+            img.srcset = art.srcset;
+            img.src = art.thumbnail;
+
+            button.appendChild(img);
+            button.addEventListener("click", () => openLightboxAt(index));
+            columns[index % currentCols].appendChild(button);
+        }
+    }
+
     function render(force = false) {
         const cols = getColCount();
         if (!force && cols === currentCols) return; // avoid rebuilding on zoom/no-op resizes
@@ -309,37 +339,31 @@
         currentList = orderSelect.value === "desc" ? [...pool].reverse() : pool;
 
         container.innerHTML = "";
-        const columns = Array.from({ length: cols }, () => {
+        renderedCount = 0;
+        columns = Array.from({ length: cols }, () => {
             const col = document.createElement("div");
             col.className = "art-column";
             container.appendChild(col);
             return col;
         });
 
-        currentList.forEach((art, index) => {
-            const button = document.createElement("button");
-            button.className = "art-item";
-            button.type = "button";
-            button.setAttribute("aria-label", `Open ${art.alt}`);
-
-            const img = document.createElement("img");
-            img.className = "art-pixel";
-            img.src = art.placeholder;
-            img.alt = art.alt;
-
-            const full = new Image();
-            full.src = art.src;
-            full.onload = () => {
-                img.src = art.src;
-                img.classList.remove("art-pixel");
-            };
-
-            button.appendChild(img);
-            button.addEventListener("click", () => openLightboxAt(index));
-
-            columns[index % cols].appendChild(button);
-        });
+        appendNextBatch();
+        if (observer) {
+            observer.unobserve(sentinel);
+            if (renderedCount < currentList.length) observer.observe(sentinel);
+        } else {
+            while (renderedCount < currentList.length) appendNextBatch();
+        }
     }
+
+    const observer = "IntersectionObserver" in window
+        ? new IntersectionObserver((entries) => {
+            if (!entries[0].isIntersecting) return;
+            observer.unobserve(sentinel);
+            appendNextBatch();
+            if (renderedCount < currentList.length) observer.observe(sentinel);
+        }, { rootMargin: "1200px 0px" })
+        : null;
 
     async function openLightboxAt(index) {
         if (index < 0 || index >= currentList.length) return;

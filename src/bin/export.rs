@@ -119,6 +119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all(dist)?;
     write_file(&dist.join(".nojekyll"), "")?;
 
+    art::get_artworks(); // Generate thumbnails before copying static assets.
     copy_dir(Path::new("static"), &dist.join("static"))?;
 
     let tera = templates::init_tera();
